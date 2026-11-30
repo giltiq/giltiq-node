@@ -20,11 +20,21 @@ export interface ValidationResult {
 	requested_at: string;
 }
 
+/** BZSt field-level match result (§ 18e UStG). */
+export type MatchResult = "match" | "mismatch" | "not_queried" | "not_provided";
+
 export interface QualifiedConfirmation {
-	company_name: string;
-	company_city: string;
-	company_zip: string;
-	company_street: string;
+	name_match: MatchResult;
+	city_match: MatchResult;
+	zip_match: MatchResult;
+	street_match: MatchResult;
+	/** Giltiq-issued receipt ID, usable with GET /v1/qualified-confirmations/{receipt_id}. */
+	receipt_id: string | null;
+	issued_at: string | null;
+	/** SHA-256 (hex) over the receipt content. Absent on receipts issued before checksums existed. */
+	content_hash?: string | null;
+	/** Always "giltiq-issued": a Giltiq audit record, not an official BZSt document. */
+	source?: "giltiq-issued";
 }
 
 export interface ValidateOptions {
