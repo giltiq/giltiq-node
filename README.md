@@ -26,6 +26,12 @@ console.log(usage.requests);
 // Check API status
 const status = await client.status();
 console.log(status.sources);
+
+// Accounts created without an email (agents) must claim one before checkout
+if ((await client.claimStatus()).status === "unclaimed") {
+  const { claim_url } = await client.claim(); // hand this link to a human (valid 1h)
+  // or: await client.claim({ email: "billing@example.com" }) to send the verification mail now
+}
 ```
 
 ### Qualified Confirmation (German BZSt)
