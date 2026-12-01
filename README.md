@@ -39,7 +39,7 @@ const result = await client.validate("DE123456789", {
 });
 
 if (result.qualified_confirmation) {
-  console.log(result.qualified_confirmation.company_name);
+  console.log(result.qualified_confirmation.name_match, result.qualified_confirmation.receipt_id);
 }
 ```
 
