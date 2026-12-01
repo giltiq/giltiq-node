@@ -64,6 +64,25 @@ export interface StatusResult {
 	timestamp: string;
 }
 
+export interface ClaimStatusResult {
+	status: "claimed" | "unclaimed";
+	email_verified: boolean;
+}
+
+export interface ClaimOptions {
+	/** Send the verification mail to this address now. Omit to just get a claim_url for a human. */
+	email?: string;
+	lang?: "de" | "en";
+}
+
+export interface ClaimResult {
+	/** Short-lived (1h) link a human opens to enter and verify an email. */
+	claim_url: string;
+	expires_at: string;
+	/** True whenever an email was supplied; deliberately does not reveal whether the address already has an account. */
+	verification_sent: boolean;
+}
+
 export interface GiltiqError {
 	code: string;
 	message: string;
@@ -139,13 +158,40 @@ export class Giltiq {
 		return this.request<StatusResult>(`${this.baseUrl}/v1/status`);
 	}
 
-	private async request<T>(url: string, attempt = 0): Promise<T> {
+	/** Whether this account already has a verified email (GET /v1/account/claim). */
+	async claimStatus(): Promise<ClaimStatusResult> {
+		return this.request<ClaimStatusResult>(`${this.baseUrl}/v1/account/claim`);
+	}
+
+	/**
+	 * Start the claim flow (POST /v1/account/claim) for an account created
+	 * without an email. Required before checkout. Throws GiltiqApiError with
+	 * code ALREADY_CLAIMED (409) if the account already has a verified email,
+	 * and 429 after 3 starts per hour.
+	 */
+	async claim(options?: ClaimOptions): Promise<ClaimResult> {
+		return this.request<ClaimResult>(`${this.baseUrl}/v1/account/claim`, 0, {
+			method: "POST",
+			body: JSON.stringify(options ?? {}),
+		});
+	}
+
+	private async request<T>(
+		url: string,
+		attempt = 0,
+		init?: { method: string; body: string },
+	): Promise<T> {
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), this.timeout);
 
 		try {
 			const res = await fetch(url, {
-				headers: { "X-API-Key": this.apiKey },
+				method: init?.method ?? "GET",
+				body: init?.body,
+				headers: {
+					"X-API-Key": this.apiKey,
+					...(init ? { "Content-Type": "application/json" } : {}),
+				},
 				signal: controller.signal,
 			});
 
@@ -158,7 +204,7 @@ export class Giltiq {
 				if (res.status >= 500 && attempt < this.retries) {
 					const delay = Math.min(1000 * 2 ** attempt, 10000);
 					await new Promise((r) => setTimeout(r, delay));
-					return this.request<T>(url, attempt + 1);
+					return this.request<T>(url, attempt + 1, init);
 				}
 
 				throw new GiltiqApiError(res.status, body.error);
@@ -172,7 +218,7 @@ export class Giltiq {
 				error.name === "AbortError"
 			) {
 				if (attempt < this.retries) {
-					return this.request<T>(url, attempt + 1);
+					return this.request<T>(url, attempt + 1, init);
 				}
 				throw new GiltiqApiError(0, {
 					code: "TIMEOUT",
