@@ -42,6 +42,8 @@ const result = await client.validate("DE123456789", {
   company_name: "Example GmbH",
   company_city: "Berlin",
   company_zip: "10115",
+  company_street: "Unter den Linden 1",
+  reference: "RE-2026-0042", // your own label, stored on the receipt
 });
 
 if (result.qualified_confirmation) {

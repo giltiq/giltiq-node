@@ -46,6 +46,9 @@ export interface ValidateOptions {
 	company_name?: string;
 	company_city?: string;
 	company_zip?: string;
+	company_street?: string;
+	/** Your own label stored on the receipt, e.g. an invoice number (max 128 chars). */
+	reference?: string;
 	force_live?: boolean;
 }
 
@@ -143,6 +146,9 @@ export class Giltiq {
 		if (options?.company_city)
 			params.set("company_city", options.company_city);
 		if (options?.company_zip) params.set("company_zip", options.company_zip);
+		if (options?.company_street)
+			params.set("company_street", options.company_street);
+		if (options?.reference) params.set("reference", options.reference);
 		if (options?.force_live) params.set("force_live", "true");
 
 		const qs = params.toString();
