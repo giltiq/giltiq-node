@@ -37,6 +37,65 @@ export interface QualifiedConfirmation {
 	source?: "giltiq-issued";
 }
 
+export type ReceiptFormat = "json" | "html" | "pdf";
+
+/** A stored qualified confirmation receipt (GET /v1/qualified-confirmations/{receipt_id}). */
+export interface QualifiedConfirmationReceipt {
+	receipt_id: string;
+	/** 0 = issued before checksums existed (content_hash is null); 1 = hashed. */
+	receipt_version: number;
+	/** Your own label for the receipt, e.g. an invoice number. */
+	reference: string | null;
+	target_vat_id: string;
+	requester_vat_id: string | null;
+	input: {
+		company_name: string | null;
+		company_street: string | null;
+		company_zip: string | null;
+		company_city: string | null;
+	};
+	result: {
+		valid: boolean;
+		name_match: MatchResult;
+		street_match: MatchResult;
+		zip_match: MatchResult;
+		city_match: MatchResult;
+		official_name: string | null;
+		official_address: string | null;
+	};
+	bzst_request_id: string | null;
+	issued_at: string;
+	content_hash: string | null;
+	source: "giltiq-issued";
+}
+
+export interface ListReceiptsOptions {
+	/** Exact match on the reference you supplied at validation time. */
+	reference?: string;
+	/** Only receipts for this validated VAT ID. */
+	target_vat_id?: string;
+	/** 1 to 100, default 20. */
+	limit?: number;
+	/** `next_cursor` from the previous page. Opaque: do not construct it. */
+	cursor?: string;
+}
+
+export interface ReceiptList {
+	items: QualifiedConfirmationReceipt[];
+	/** null when there are no more pages. */
+	next_cursor: string | null;
+}
+
+export interface ReceiptVerification {
+	receipt_id: string;
+	receipt_version: number;
+	issued_at: string;
+	content_hash: string | null;
+	integrity: "verified" | "mismatch" | "unhashed";
+	/** Present only when you passed a content hash to verify against. */
+	matches_supplied_hash?: boolean;
+}
+
 export interface ValidateOptions {
 	/**
 	 * Your own German VAT ID (DE + 9 digits). Required for qualified confirmations
@@ -182,10 +241,72 @@ export class Giltiq {
 		});
 	}
 
+	/**
+	 * Retrieve a stored receipt (GET /v1/qualified-confirmations/{receipt_id}).
+	 * Receipts belong to the account and survive key rotation.
+	 */
+	async getQualifiedConfirmation(
+		receiptId: string,
+	): Promise<QualifiedConfirmationReceipt> {
+		return this.request<QualifiedConfirmationReceipt>(
+			`${this.baseUrl}/v1/qualified-confirmations/${encodeURIComponent(receiptId)}`,
+		);
+	}
+
+	/** List receipts, newest first (GET /v1/qualified-confirmations). */
+	async listQualifiedConfirmations(
+		options?: ListReceiptsOptions,
+	): Promise<ReceiptList> {
+		const params = new URLSearchParams();
+		if (options?.reference) params.set("reference", options.reference);
+		if (options?.target_vat_id)
+			params.set("target_vat_id", options.target_vat_id);
+		if (options?.limit !== undefined) params.set("limit", String(options.limit));
+		if (options?.cursor) params.set("cursor", options.cursor);
+		const qs = params.toString();
+		return this.request<ReceiptList>(
+			`${this.baseUrl}/v1/qualified-confirmations${qs ? `?${qs}` : ""}`,
+		);
+	}
+
+	/**
+	 * Check that a receipt is unaltered (GET /v1/qualified-confirmations/{receipt_id}/verify).
+	 * Pass the hash printed on the receipt as `contentHash` (64 hex chars) to also
+	 * confirm it matches.
+	 */
+	async verifyQualifiedConfirmation(
+		receiptId: string,
+		contentHash?: string,
+	): Promise<ReceiptVerification> {
+		const qs = contentHash
+			? `?content_hash=${encodeURIComponent(contentHash)}`
+			: "";
+		return this.request<ReceiptVerification>(
+			`${this.baseUrl}/v1/qualified-confirmations/${encodeURIComponent(receiptId)}/verify${qs}`,
+		);
+	}
+
+	/**
+	 * Download a receipt as a print-ready HTML page or a PDF
+	 * (GET /v1/qualified-confirmations/{receipt_id}?format=html|pdf).
+	 */
+	async downloadQualifiedConfirmation(
+		receiptId: string,
+		format: "html" | "pdf",
+	): Promise<ArrayBuffer> {
+		return this.request<ArrayBuffer>(
+			`${this.baseUrl}/v1/qualified-confirmations/${encodeURIComponent(receiptId)}?format=${format}`,
+			0,
+			undefined,
+			"binary",
+		);
+	}
+
 	private async request<T>(
 		url: string,
 		attempt = 0,
 		init?: { method: string; body: string },
+		responseType: "json" | "binary" = "json",
 	): Promise<T> {
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), this.timeout);
@@ -210,12 +331,13 @@ export class Giltiq {
 				if (res.status >= 500 && attempt < this.retries) {
 					const delay = Math.min(1000 * 2 ** attempt, 10000);
 					await new Promise((r) => setTimeout(r, delay));
-					return this.request<T>(url, attempt + 1, init);
+					return this.request<T>(url, attempt + 1, init, responseType);
 				}
 
 				throw new GiltiqApiError(res.status, body.error);
 			}
 
+			if (responseType === "binary") return (await res.arrayBuffer()) as T;
 			return (await res.json()) as T;
 		} catch (error) {
 			if (error instanceof GiltiqApiError) throw error;
@@ -224,7 +346,7 @@ export class Giltiq {
 				error.name === "AbortError"
 			) {
 				if (attempt < this.retries) {
-					return this.request<T>(url, attempt + 1, init);
+					return this.request<T>(url, attempt + 1, init, responseType);
 				}
 				throw new GiltiqApiError(0, {
 					code: "TIMEOUT",
